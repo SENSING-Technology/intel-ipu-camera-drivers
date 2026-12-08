@@ -1,4 +1,4 @@
-## SENSING Camera Drivers for SERVOSS MOUNTAIN Board
+## SENSING Camera Drivers for Panther Lake-H DevKit
 
 #### Supported Linux Kernel
 

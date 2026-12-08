@@ -9,3 +9,7 @@
 ## 20261104
 
 1. Modify readme.md
+
+## 20261208
+
+​	1. Modify readme.md naming of the Adapter Board
