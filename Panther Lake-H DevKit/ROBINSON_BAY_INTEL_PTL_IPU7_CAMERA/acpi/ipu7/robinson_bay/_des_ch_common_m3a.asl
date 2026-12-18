@@ -50,7 +50,7 @@ Device (DESCH_CH) // New CHxx Device under parent DESx device for each DES chann
 
         Device (DESCH_CAM)  // CAMx device under parent DESx.CHxx.SERx
         {
-            #include "_cam_common_isx031.asl"
+            #include "_cam_common_ar2020.asl"
         }
     }
 }

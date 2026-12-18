@@ -10,6 +10,8 @@
 
 1. Modify readme.md
 
-## 20261208
-
-​	1. Modify readme.md naming of the Adapter Board
+## 20261216
+1. Support up to S56C * 4 modules.
+1. Support up to SHW5G * 8 modules.
+1. Support up to AR2020 * 6 modules.
+1. Support up to YUV GMSL2 modules.

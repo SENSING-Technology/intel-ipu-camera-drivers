@@ -7,14 +7,14 @@ cd "$(dirname "$0")"
 # M3A:  8_m3a_frame_sync
 # SG3S_GMSL2F: 8_isx031f_frame_sync
 # 
-CAMERA=8_isx031f_frame_sync
+#CAMERA=8_isx031f_frame_sync
 KERNEL=6.18.23-lts-v6.18.23-deb-overlay-260427t075939z
 
 # Install kernel and headers
 dpkg -i kernel/linux-image-"$KERNEL"_*.deb kernel/linux-headers-"$KERNEL"_*.deb
 
 # Install SSDT
-sudo script/acpi/gen_ssdt.sh acpi/ipu7/robinson_bay/$CAMERA.asl
+#sudo script/acpi/gen_ssdt.sh acpi/ipu7/robinson_bay/$CAMERA.asl
 
 # Install pre-compiled drivers and firmware
 mkdir -p "/lib/modules/$KERNEL/updates/dkms"

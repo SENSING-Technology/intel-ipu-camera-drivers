@@ -1,0 +1,8 @@
+{
+  "Common": {
+    "version": 1.0,
+    "platform": "IPU7",
+    "availableSensors": ["shw5g"],
+    "videoStreamNum": 2
+  }
+}

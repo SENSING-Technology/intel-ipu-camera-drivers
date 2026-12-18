@@ -1,0 +1,290 @@
+{
+  "CameraSettings": {
+    "Sensor": [
+      {
+        "name": "vb1940_acpi-1",
+        "description": "S56C VB1940 on DES0 Link 0 sensor 0",
+        "vcCount": 2,
+        "vcId": 0,
+        "vcGroupId": 0,
+        "MediaCtlConfig": [
+          {
+            "id": 0,
+            "configMode": "AUTO",
+            "output": [
+              2560,
+              1984
+            ],
+            "videonode": [
+              {
+                "name": "Intel IPU7 ISYS Capture 0",
+                "videoNodeType": "VIDEO_GENERIC"
+              },
+              {
+                "name": "Intel IPU7 CSI2 0",
+                "videoNodeType": "VIDEO_ISYS_RECEIVER"
+              },
+              {
+                "acpiName": "\\_SB_.PC00.DES0.CH00.SER0.CH00.CAM0",
+                "videoNodeType": "VIDEO_PIXEL_ARRAY"
+              }
+            ]
+          }
+        ],
+        "StaticMetadata": {
+          "supportedStreamConfig": [
+            {
+              "format": "V4L2_PIX_FMT_NV12",
+              "size": [
+                1920,
+                1080
+              ],
+              "field": 0,
+              "mcId": 0
+            }
+          ],
+          "fpsRange": [
+            30,
+            30
+          ],
+          "supportedAeMode": [
+            "AUTO",
+            "MANUAL"
+          ],
+          "supportedAwbMode": [
+            "AUTO"
+          ],
+          "supportedAfMode": [
+            "OFF"
+          ],
+          "supportedSceneMode": [
+            "NORMAL"
+          ],
+          "supportedVideoStabilizationModes": [
+            "OFF"
+          ],
+          "metadata": {
+            "sensor.info.activeArraySize": [
+              0,
+              0,
+              2560,
+              1984
+            ],
+            "sensor.info.pixelArraySize": [
+              2560,
+              1984
+            ],
+            "sensor.info.colorFilterArrangement": [
+              2
+            ],
+            "scaler.availableStreamConfigurations": [
+              34,
+              1920,
+              1080,
+              0,
+              35,
+              1920,
+              1080,
+              0
+            ],
+            "scaler.availableMinFrameDurations": [
+              34,
+              1920,
+              1080,
+              33333333,
+              35,
+              1920,
+              1080,
+              33333333
+            ]
+          }
+        },
+        "supportedTuningConfig": [
+          [
+            "NORMAL",
+            "VIDEO",
+            "SHW5Gvb1940_GBRG_2560x1984.IPU75XA"
+          ]
+        ],
+        "lardTags": [
+          [
+            "VIDEO",
+            "DFLT",
+            "DFLT",
+            "DFLT",
+            "DFLT"
+          ]
+        ],
+        "supportedISysSizes": [
+          [
+            2560,
+            1984
+          ]
+        ],
+        "supportedISysFormat": [
+          "V4L2_PIX_FMT_SGBRG10"
+        ],
+        "iSysRawFormat": "V4L2_PIX_FMT_SGBRG10",
+        "exposureLag": 2,
+        "gainLag": 2,
+        "digitalGainLag": 2,
+        "maxRawDataNum": 32,
+        "initialSkipFrame": 0,
+        "yuvColorRangeMode": "full",
+        "maxRequestsInflight": 5,
+        "psysBundleWithAic": false,
+        "skipFrameV4L2Error": true,
+        "isPSACompression": false,
+        "enableAIQ": true,
+        "graphSettingsFile": "SHW5Gvb1940_GBRG_2560x1984.IPU75XA.bin",
+        "graphSettingsType": "coupled",
+        "enablePSysProcessor": true,
+        "useCrlModule": false,
+        "isISYSCompression": false,
+        "usingMockPSys": false
+      },
+      {
+        "name": "vb1940_acpi-2",
+        "description": "S56C VB1940 on DES0 Link 0 sensor 1",
+        "vcCount": 2,
+        "vcId": 1,
+        "vcGroupId": 0,
+        "MediaCtlConfig": [
+          {
+            "id": 0,
+            "configMode": "AUTO",
+            "output": [
+              2560,
+              1984
+            ],
+            "videonode": [
+              {
+                "name": "Intel IPU7 ISYS Capture 1",
+                "videoNodeType": "VIDEO_GENERIC"
+              },
+              {
+                "name": "Intel IPU7 CSI2 0",
+                "videoNodeType": "VIDEO_ISYS_RECEIVER"
+              },
+              {
+                "acpiName": "\\_SB_.PC00.DES0.CH00.SER0.CH01.CAM1",
+                "videoNodeType": "VIDEO_PIXEL_ARRAY"
+              }
+            ]
+          }
+        ],
+        "StaticMetadata": {
+          "supportedStreamConfig": [
+            {
+              "format": "V4L2_PIX_FMT_NV12",
+              "size": [
+                1920,
+                1080
+              ],
+              "field": 0,
+              "mcId": 0
+            }
+          ],
+          "fpsRange": [
+            30,
+            30
+          ],
+          "supportedAeMode": [
+            "AUTO",
+            "MANUAL"
+          ],
+          "supportedAwbMode": [
+            "AUTO"
+          ],
+          "supportedAfMode": [
+            "OFF"
+          ],
+          "supportedSceneMode": [
+            "NORMAL"
+          ],
+          "supportedVideoStabilizationModes": [
+            "OFF"
+          ],
+          "metadata": {
+            "sensor.info.activeArraySize": [
+              0,
+              0,
+              2560,
+              1984
+            ],
+            "sensor.info.pixelArraySize": [
+              2560,
+              1984
+            ],
+            "sensor.info.colorFilterArrangement": [
+              2
+            ],
+            "scaler.availableStreamConfigurations": [
+              34,
+              1920,
+              1080,
+              0,
+              35,
+              1920,
+              1080,
+              0
+            ],
+            "scaler.availableMinFrameDurations": [
+              34,
+              1920,
+              1080,
+              33333333,
+              35,
+              1920,
+              1080,
+              33333333
+            ]
+          }
+        },
+        "supportedTuningConfig": [
+          [
+            "NORMAL",
+            "VIDEO",
+            "SHW5Gvb1940_GBRG_2560x1984.IPU75XA"
+          ]
+        ],
+        "lardTags": [
+          [
+            "VIDEO",
+            "DFLT",
+            "DFLT",
+            "DFLT",
+            "DFLT"
+          ]
+        ],
+        "supportedISysSizes": [
+          [
+            2560,
+            1984
+          ]
+        ],
+        "supportedISysFormat": [
+          "V4L2_PIX_FMT_SGBRG10"
+        ],
+        "iSysRawFormat": "V4L2_PIX_FMT_SGBRG10",
+        "exposureLag": 2,
+        "gainLag": 2,
+        "digitalGainLag": 2,
+        "maxRawDataNum": 32,
+        "initialSkipFrame": 0,
+        "yuvColorRangeMode": "full",
+        "maxRequestsInflight": 5,
+        "psysBundleWithAic": false,
+        "skipFrameV4L2Error": true,
+        "isPSACompression": false,
+        "enableAIQ": true,
+        "graphSettingsFile": "SHW5Gvb1940_GBRG_2560x1984.IPU75XA.bin",
+        "graphSettingsType": "coupled",
+        "enablePSysProcessor": true,
+        "useCrlModule": false,
+        "isISYSCompression": false,
+        "usingMockPSys": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "Common": {
+    "version": 1.0,
+    "platform": "IPU7",
+    "availableSensors": [
+      "vb1940"
+    ],
+    "videoStreamNum": 2
+  }
+}

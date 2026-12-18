@@ -23,7 +23,9 @@
 #     \_SB.PCxx.DESn                             -- deserializer
 #       \_SB.PCxx.DESn.CHmm                      -- channel (no HID)
 #         \_SB.PCxx.DESn.CHmm.SERk                -- serializer
-#           \_SB.PCxx.DESn.CHmm.SERk.CAMk          -- camera (sensor)
+#           \_SB.PCxx.DESn.CHmm.SERk.CAMk          -- single-PHY camera
+# Multi-PHY serializers such as MAX9295D instead expose:
+#           \_SB.PCxx.DESn.CHmm.SERk.CHpp.CAMp     -- camera on PHY p
 #
 # Every ACPI device exposes:
 #   /sys/bus/acpi/devices/<HID>:<UID>/path        -- ACPI namespace path
@@ -33,9 +35,11 @@
 # Known sensor / SerDes HIDs:
 #   INTC10CD = D4XX camera   (entity prefixes: "DS5 mux", "D4XX depth/rgb/ir/imu")
 #   INTC113C = ISX031 camera (entity prefix:   "isx031")
+#   INTC1940 = VB1940 camera (entity prefix:   "vb1940")
 #   OVTI13B1 = OV13B10 camera (entity prefix: "ov13b10")
 #   INTC1138 = MAX9295 serializer               (entity prefix: "max96717")
 #   INTC1141 = MAX96717 serializer              (entity prefix: "max96717")
+#   INTC1140 = MAX9295D serializer, two PHYs     (entity prefix: "max96717")
 #   INTC1137 = MAX9296A deserializer            (entity prefix: "max9296a")
 #   INTC1139 = MAX96724 deserializer            (entity prefix: "max96724")
 
@@ -85,14 +89,22 @@
 declare -A SENSOR_MODEL=(
     [INTC10CD]=d4xx
     [INTC113C]=isx031
+    [INTC1940]=vb1940
     [INTC10C0]=ar0234
     [OVTI13B1]=ov13b10
+    [INTC1194]=shw5g
+    [INTSGYUV]=sgyuv
+    [SPAR2020]=ar2020
 )
 declare -A SENSOR_PREFIX=(
     [INTC10CD]="DS5 mux"
     [INTC113C]="isx031"
+    [INTC1940]="vb1940"
     [INTC10C0]="ar0234"
     [OVTI13B1]="ov13b10"
+    [INTC1194]="shw5g"
+    [INTSGYUV]="sgyuv"
+    [SPAR2020]="ar2020"
 )
 
 # ---- Direct MIPI sensor HIDs (no GMSL deserializer) ------------------------
@@ -105,6 +117,13 @@ declare -A MIPI_SENSOR_HID=(
 declare -A SER_PREFIX=(
     [INTC1138]="max96717"
     [INTC1141]="max96717"
+    [INTC1140]="max96717"
+)
+# Camera-facing sink-pad count; the serializer source pad equals this count.
+declare -A SER_NUM_PHYS=(
+    [INTC1138]=1
+    [INTC1141]=1
+    [INTC1140]=2
 )
 declare -A DES_PREFIX=(
     [INTC1137]="max9296a"
@@ -131,14 +150,14 @@ declare -A MODEL_DEFAULT_STREAMS=(
 
 fixed_stream_for_model() {
     case "$1" in
-        isx031|ar0234|ov13b10) echo single ;;
+        isx031|ar0234|ov13b10|vb1940|shw5g|sgyuv|ar2020) echo single ;;
         *) return 1 ;;
     esac
 }
 
-# STREAM_NODE: per-stream capture-node index (also used as the v4l2
-# source_stream id on the mux/serializer chain -- d4xx in particular asserts
-# this matches the sensor's hard-coded vc_id, so pick stable values).
+# STREAM_NODE: sensor/mux stream ID. D4XX requires stable IDs that match
+# its hard-coded VC IDs. Multi-PHY serializers assign a separate output
+# stream per PHY while preserving these IDs at their sink pads.
 declare -A STREAM_NODE=(
     [depth]=0
     [rgb]=1
@@ -185,6 +204,9 @@ declare -A MBUS_TO_PIXFMT=(
     [VYUY8_1X16]="Y8I "   # IR -> interleaved 8-bit greyscale
     [Y8_1X8]="GREY"
     [SGRBG10_1X10]="BA10"  # AR0234 RAW Bayer SGRBG 10-bit
+    [SRGGB10_1X10]="RG10"  # VB1940 RAW Bayer SRGGB 10-bit
+    [SGBRG10_1X10]="GB10"  # SHWG5
+    [SBGGR10_1X10]="BG10"  # AR2020
 )
 mbus_to_pixfmt() { echo "${MBUS_TO_PIXFMT[$1]:-}"; }
 
@@ -269,13 +291,14 @@ acpi_hid() { cat "$1/hid" 2>/dev/null; }
 
 # Wrappers around `media-ctl` that print the exact failing arg on error so
 # link-setup, routing and format-propagation issues are easy to pin down.
-# Each wrapper preserves the underlying `media-ctl` exit status so callers
-# checking $? still see the failure.
+# A failed write stops configuration immediately so later commands do not
+# proceed with an incomplete upstream routing table.
 mc_l() {
     local rc
     media-ctl -l "$1"; rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "  ^^ failed: media-ctl -l $1" >&2
+        exit "$rc"
     fi
     return "$rc"
 }
@@ -285,6 +308,7 @@ mc_R() {
     media-ctl -R "$1"; rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "  ^^ failed: media-ctl -R $1" >&2
+        exit "$rc"
     fi
     return "$rc"
 }
@@ -294,6 +318,7 @@ mc_v() {
     media-ctl -V "$1"; rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "  ^^ failed: media-ctl -V $1" >&2
+        exit "$rc"
     fi
     return "$rc"
 }
@@ -330,11 +355,27 @@ declare -a DES_PATH=() DES_BA=() DES_PREFIX_NAME=() DES_SRC_PAD=()
 declare -a IPU_CSI2_ENTITY=() IPU_BASE=() CAPTURE_BASE=()
 NUM_DES=0
 
-# Per-link associative arrays keyed by "d_l" (deserializer index, link index):
-declare -A SER_PATH=() CAM_PATH=()
-declare -A SER_BA=()  CAM_BA=()
-declare -A CAM_HID=() CAM_MODEL=() CAM_PREFIX=()
-declare -A SER_PFX=()
+# Serializer data is shared per link (d_l); camera data is per PHY (d_l_p).
+declare -A SER_PATH=() SER_BA=() SER_PFX=() SER_NPHYS=() PHYS_OF=()
+declare -A CAM_PATH=() CAM_BA=() CAM_HID=() CAM_MODEL=() CAM_PREFIX=()
+declare -a ALL_DES_PATHS=()
+
+serializer_camera_paths() {
+    local ser_path=$1 nphys=$2 subch name p cam
+    if (( nphys == 1 )); then
+        cam=$(acpi_children_of "$ser_path" | head -1)
+        [ -z "$cam" ] || printf '0 %s\n' "$cam"
+        return 0
+    fi
+    while IFS= read -r subch; do
+        name=${subch##*.}
+        [[ $name =~ ^CH([0-9]+)$ ]] || continue
+        p=$((10#${BASH_REMATCH[1]}))
+        (( p < nphys )) || continue
+        cam=$(acpi_children_of "$subch" | head -1)
+        [ -z "$cam" ] || printf '%s %s\n' "$p" "$cam"
+    done < <(acpi_children_of "$ser_path")
+}
 # LINKS_OF[d] holds a space-separated list of valid link indices on DES d.
 declare -A LINKS_OF=()
 
@@ -358,6 +399,7 @@ discover_one_des() {
     DES_MAX_LINKS[$d]=${MAX_LINKS_BY_PREFIX[$des_prefix]:-4}
 
     local i ch ser_path ser_dir ser_hid cam_path cam_dir cam_hid ch_name key
+    local p ckey nphys ser_ba ser_pfx cam_ba cam_pfx phys
     local found=0
     local links=""
     while IFS= read -r ch; do
@@ -391,43 +433,42 @@ discover_one_des() {
             continue
         }
 
-        cam_path=$(acpi_children_of "$ser_path" | head -1)
-        [ -z "$cam_path" ] && {
-            echo "WARN: DES${d} link ${i}: serializer at $ser_path has no camera child; skipping" >&2
+        ser_pfx=${SER_PREFIX[$ser_hid]}
+        ser_ba=$(acpi_busaddr "$ser_dir" "$ser_pfx") || {
+            echo "WARN: DES${d} link ${i}: serializer has no v4l-subdev; skipping" >&2
             continue
         }
-        read -r _ cam_dir < <(acpi_find_by_path "$cam_path") || {
-            echo "WARN: DES${d} link ${i}: camera ACPI dev for '$cam_path' not present in sysfs; skipping" >&2
+        nphys=${SER_NUM_PHYS[$ser_hid]:-1}
+        phys=""
+        while read -r p cam_path; do
+            read -r _ cam_dir < <(acpi_find_by_path "$cam_path") || continue
+            cam_hid=$(acpi_hid "$cam_dir")
+            cam_pfx=${SENSOR_PREFIX[$cam_hid]:-}
+            if [ -z "${SENSOR_MODEL[$cam_hid]:-}" ] || [ -z "$cam_pfx" ]; then
+                echo "WARN: DES${d} link ${i} PHY${p}: unsupported sensor HID '$cam_hid'; skipping" >&2
+                continue
+            fi
+            cam_ba=$(acpi_busaddr "$cam_dir" "$cam_pfx") || {
+                echo "WARN: DES${d} link ${i} PHY${p}: sensor has no v4l-subdev; skipping" >&2
+                continue
+            }
+            ckey="${key}_${p}"
+            CAM_PATH[$ckey]=$cam_path
+            CAM_HID[$ckey]=$cam_hid
+            CAM_PREFIX[$ckey]=$cam_pfx
+            CAM_BA[$ckey]=$cam_ba
+            CAM_MODEL[$ckey]=${SENSOR_MODEL[$cam_hid]}
+            phys+="${phys:+ }${p}"
+        done < <(serializer_camera_paths "$ser_path" "$nphys")
+        [ -n "$phys" ] || {
+            echo "WARN: DES${d} link ${i}: no bound cameras; skipping" >&2
             continue
         }
-        cam_hid=$(acpi_hid "$cam_dir")
-        if [ -z "${SENSOR_MODEL[$cam_hid]:-}" ]; then
-            local cam_name=""
-            cam_name=$(cat "$cam_dir"/physical_node*/video4linux/v4l-subdev*/name 2>/dev/null | head -1)
-            echo "WARN: DES${d} link ${i}: unsupported camera HID '$cam_hid' at $cam_path${cam_name:+ (subdev: $cam_name)}; skipping" >&2
-            echo "      add an entry to SENSOR_MODEL[${cam_hid}] / SENSOR_PREFIX[${cam_hid}] to enable it" >&2
-            continue
-        fi
-
         SER_PATH[$key]=$ser_path
-        CAM_PATH[$key]=$cam_path
-        SER_PFX[$key]=${SER_PREFIX[$ser_hid]}
-        SER_BA[$key]=$(acpi_busaddr "$ser_dir" "${SER_PFX[$key]}") || {
-            echo "WARN: DES${d} link ${i}: serializer at $ser_path has no v4l-subdev (driver loaded?); skipping" >&2
-            unset 'SER_PATH[$key]' 'CAM_PATH[$key]' \
-                  'SER_PFX[$key]' 'SER_BA[$key]'
-            continue
-        }
-        CAM_PREFIX[$key]=${SENSOR_PREFIX[$cam_hid]}
-        CAM_BA[$key]=$(acpi_busaddr "$cam_dir" "${CAM_PREFIX[$key]}") || {
-            echo "WARN: DES${d} link ${i}: camera at $cam_path has no v4l-subdev (driver loaded?); skipping" >&2
-            unset 'SER_PATH[$key]' 'CAM_PATH[$key]' \
-                  'SER_PFX[$key]' 'SER_BA[$key]' \
-                  'CAM_PREFIX[$key]'
-            continue
-        }
-        CAM_HID[$key]=$cam_hid
-        CAM_MODEL[$key]=${SENSOR_MODEL[$cam_hid]}
+        SER_PFX[$key]=$ser_pfx
+        SER_BA[$key]=$ser_ba
+        SER_NPHYS[$key]=$nphys
+        PHYS_OF[$key]=$phys
         links+="${links:+ }${i}"
         found=$((found + 1))
     done < <(acpi_children_of "$des_path")
@@ -443,7 +484,13 @@ discover_one_des() {
 }
 
 discover() {
-    local des_dirs=()
+    local des_dirs=() all_dir
+    # Keep all DES namespace roots, including devices excluded by filters,
+    # so their GMSL cameras cannot be mistaken for direct MIPI cameras.
+    mapfile -t ALL_DES_PATHS < <(
+        while IFS= read -r all_dir; do cat "$all_dir/path"; done \
+            < <(DES_HID= DES_BUSADDR= find_all_deserializers)
+    )
     mapfile -t des_dirs < <(find_all_deserializers)
     if [ "${#des_dirs[@]}" -gt 0 ]; then
         local d=0 dir
@@ -480,9 +527,9 @@ discover_mipi_cameras() {
             [ -d "$d" ] || continue
             # Skip sensors already discovered behind a deserializer.
             path=$(cat "$d/path" 2>/dev/null) || continue
-            local skip=0 di
-            for ((di = 0; di < NUM_DES; di++)); do
-                case "$path" in "${DES_PATH[$di]}."*) skip=1; break ;; esac
+            local skip=0 des_root
+            for des_root in "${ALL_DES_PATHS[@]}"; do
+                case "$path" in "${des_root}."*) skip=1; break ;; esac
             done
             [ "$skip" -eq 1 ] && continue
             ba=$(acpi_busaddr "$d" "$prefix") || continue
@@ -600,7 +647,7 @@ detect_gmsl_csi2() {
 
 print_topology() {
     echo "Discovered topology:"
-    local d l key
+    local d l p key ckey
     for ((d = 0; d < NUM_DES; d++)); do
         printf "  DES%d  %-34s %s %s -> %s (capture base /dev/video%s)\n" \
             "$d" "${DES_PATH[$d]}" "${DES_PREFIX_NAME[$d]}" "${DES_BA[$d]}" \
@@ -609,9 +656,12 @@ print_topology() {
             key="${d}_${l}"
             printf "    SER%d  %-34s %s %s\n" \
                 "$l" "${SER_PATH[$key]}" "${SER_PFX[$key]}" "${SER_BA[$key]}"
-            printf "    CAM%d  %-34s %s %s  (model=%s, hid=%s)\n" \
-                "$l" "${CAM_PATH[$key]}" "${CAM_PREFIX[$key]}" "${CAM_BA[$key]}" \
-                "${CAM_MODEL[$key]}" "${CAM_HID[$key]}"
+            for p in ${PHYS_OF[$key]}; do
+                ckey="${key}_${p}"
+                printf "    CAM%d.%d %-34s %s %s  (model=%s, hid=%s)\n" \
+                    "$l" "$p" "${CAM_PATH[$ckey]}" "${CAM_PREFIX[$ckey]}" "${CAM_BA[$ckey]}" \
+                    "${CAM_MODEL[$ckey]}" "${CAM_HID[$ckey]}"
+            done
         done
     done
     for ((i = 0; i < NUM_MIPI; i++)); do
@@ -628,7 +678,11 @@ print_topology() {
 #     mc-setup.sh                                      # default per-model streams, all DES
 #
 # Sample syntax (Items in [] are optional.)
-#     mc-setup.sh [des=D,]link=N[,stream=<csv>][,res=WxH][,format=MBUS_CODE][,fps=FPS]
+#     mc-setup.sh [des=D,]link=N[,phy=P][,stream=<csv>][,res=WxH][,format=MBUS_CODE][,fps=FPS]
+# phy= selects a serializer input. Omit it to configure every bound PHY on
+# the link. des= is the filtered discovery index, not the ACPI DES name.
+# Example for one S36 on the I2C2 MAX96724:
+#   DES_BUSADDR=2-0027 bash mc-setup.sh link=0,res=1920x1536,fps=30
 #
 # Sample Single Stream Use Case can omit stream.
 #     mc-setup.sh des=D,link=N,res=WxH,format=MBUS_CODE,fps=FPS
@@ -649,9 +703,9 @@ print_topology() {
 #                 ((l + STREAM_LINK_ROTATION[s]) % CSI2_NODE_BANK_SIZE)
 #     node     = CAPTURE_BASE[d] + csi2_pad
 # This places each stream in its configured capture bank and rotates selected
-# streams across links using the permutation documented above. Streams that
-# resolve to the same node cannot be enabled together and are rejected. For
-# 1-stream sensors like isx031, links land on base+0..3 directly. The CSI2 RX
+# streams across links using the permutation documented above. Single-PHY
+# cameras reserve those legacy slots first. Multi-PHY cameras prefer link+phy
+# and take the first free capture slot if that position is reserved. The CSI2 RX
 # cap is IPU*_NR_OF_CSI2_SRC_PADS; set IPU_CSI2_SRC_PADS to match (commonly 8
 # or 16).
 #
@@ -671,8 +725,12 @@ sensor_entity_pad() {
     case "$model" in
         d4xx)   SENSOR_ENTITY="D4XX ${stream} ${cam}"; SENSOR_PAD=0; SENSOR_SID=0 ;;
         isx031) SENSOR_ENTITY="isx031 ${cam}"; SENSOR_PAD=0; SENSOR_SID=$sid ;;
+        vb1940) SENSOR_ENTITY="vb1940 ${cam}"; SENSOR_PAD=0; SENSOR_SID=0 ;;
         ar0234) SENSOR_ENTITY="ar0234 ${cam}"; SENSOR_PAD=0; SENSOR_SID=$sid ;;
         ov13b10) SENSOR_ENTITY="ov13b10 ${cam}"; SENSOR_PAD=0; SENSOR_SID=0 ;;
+        shw5g) SENSOR_ENTITY="shw5g ${cam}"; SENSOR_PAD=0; SENSOR_SID=0 ;;
+        sgyuv) SENSOR_ENTITY="sgyuv ${cam}"; SENSOR_PAD=0; SENSOR_SID=0 ;;
+        ar2020) SENSOR_ENTITY="ar2020 ${cam}"; SENSOR_PAD=0; SENSOR_SID=0 ;;
         *) return 1 ;;
     esac
 }
@@ -962,9 +1020,10 @@ print_topology
 
 # ---- argument parsing ------------------------------------------------------
 
-# Each CFG entry is identified by (des_idx, link_idx) and carries a streams list.
+# Each CFG entry identifies (des_idx, link_idx, phy_idx).
 declare -a CFG_DES=()
 declare -a CFG_LINKS=()
+declare -a CFG_PHYS=()
 declare -a CFG_STREAMS=()
 declare -a CFG_RES=()
 declare -a CFG_FORMAT=()
@@ -974,25 +1033,29 @@ declare -A CFG_STREAM_FORMAT=()
 declare -A CFG_STREAM_FPS_REQUEST=()
 
 if [ "$#" -eq 0 ]; then
-    # Default: program every discovered link with its default or fixed stream.
+    # Default: program every discovered camera with its default or fixed stream.
     for ((d = 0; d < NUM_DES; d++)); do
         for l in ${LINKS_OF[$d]}; do
             key="${d}_${l}"
-            CFG_DES+=("$d")
-            CFG_LINKS+=("$l")
-            model=${CAM_MODEL[$key]}
-            streams=${MODEL_DEFAULT_STREAMS[$model]:-}
-            [ -n "$streams" ] || streams=$(fixed_stream_for_model "$model") \
-                || die "no stream configuration for $model"
-            CFG_STREAMS+=("$streams")
-            CFG_RES+=("")
-            CFG_FORMAT+=("")
-            CFG_FPS+=("")
+            for p in ${PHYS_OF[$key]}; do
+                ckey="${key}_${p}"
+                CFG_DES+=("$d")
+                CFG_LINKS+=("$l")
+                CFG_PHYS+=("$p")
+                model=${CAM_MODEL[$ckey]}
+                streams=${MODEL_DEFAULT_STREAMS[$model]:-}
+                [ -n "$streams" ] || streams=$(fixed_stream_for_model "$model") \
+                    || die "no stream configuration for $model"
+                CFG_STREAMS+=("$streams")
+                CFG_RES+=("")
+                CFG_FORMAT+=("")
+                CFG_FPS+=("")
+            done
         done
     done
 else
     for arg in "$@"; do
-        des=""; link=""; streams=""; res=""; format=""; fps=""
+        des=""; link=""; phy=""; streams=""; res=""; format=""; fps=""
         declare -A arg_stream_res=()
         declare -A arg_stream_format=()
         declare -A arg_stream_fps=()
@@ -1053,6 +1116,7 @@ else
             case "$kv" in
                 des=*)    des=${kv#des=} ;;
                 link=*)   link=${kv#link=} ;;
+                phy=*)    phy=${kv#phy=} ;;
                 stream=*) streams+="${streams:+ }${kv#stream=}" ;;
                 res=*)    res=${kv#res=} ;;
                 format=*) format=${kv#format=} ;;
@@ -1084,45 +1148,64 @@ else
         [[ $des =~ ^[0-9]+$ ]] || die "des must be numeric (got '$des')"
         (( des < NUM_DES )) || die "des=$des out of range (have ${NUM_DES} DES)"
         key="${des}_${link}"
-        [ -n "${CAM_MODEL[$key]:-}" ] || die "no camera discovered on DES${des} link ${link}"
-        model=${CAM_MODEL[$key]}
-        if [ -n "${MODEL_STREAMS[$model]:-}" ]; then
-            [ -n "$streams" ] || streams=${MODEL_DEFAULT_STREAMS[$model]}
-            for s in $streams; do
-                stream_valid_for_model "$s" "$model" \
-                    || die "stream '$s' invalid for $model on DES${des} link ${link}"
-            done
+        [ -n "${PHYS_OF[$key]:-}" ] || die "no cameras discovered on DES${des} link ${link}"
+        if [ -n "$phy" ]; then
+            [[ $phy =~ ^[0-9]+$ ]] || die "phy must be numeric (got '$phy')"
+            target_phys=$((10#$phy))
         else
-            fixed_stream=$(fixed_stream_for_model "$model") \
-                || die "no stream configuration for $model"
-            if [ -n "$streams" ] && [ "$streams" != "$fixed_stream" ]; then
-                echo "WARN: $model on DES${des} link ${link}: replacing requested" \
-                    "stream '$streams' with fixed stream '$fixed_stream'" >&2
-            fi
-            streams=$fixed_stream
+            target_phys=${PHYS_OF[$key]}
         fi
-        CFG_DES+=("$des")
-        CFG_LINKS+=("$link")
-        CFG_STREAMS+=("$streams")
-        CFG_RES+=("$res")
-        CFG_FORMAT+=("$format")
-        CFG_FPS+=("$fps")
-        k=$((${#CFG_LINKS[@]} - 1))
-        for s in $streams; do
-            CFG_STREAM_RES["${k}_${s}"]=${arg_stream_res[$s]:-}
-            CFG_STREAM_FORMAT["${k}_${s}"]=${arg_stream_format[$s]:-}
-            CFG_STREAM_FPS_REQUEST["${k}_${s}"]=${arg_stream_fps[$s]:-${CFG_FPS[$k]}}
+        requested_streams=$streams
+        for p in $target_phys; do
+            ckey="${key}_${p}"
+            [ -n "${CAM_MODEL[$ckey]:-}" ] || die "no camera on DES${des} link ${link} PHY${p}"
+            model=${CAM_MODEL[$ckey]}
+            streams=$requested_streams
+            if [ -n "${MODEL_STREAMS[$model]:-}" ]; then
+                [ -n "$streams" ] || streams=${MODEL_DEFAULT_STREAMS[$model]}
+                for s in $streams; do
+                    stream_valid_for_model "$s" "$model" \
+                        || die "stream '$s' invalid for $model on DES${des} link ${link} PHY${p}"
+                done
+            else
+                fixed_stream=$(fixed_stream_for_model "$model") \
+                    || die "no stream configuration for $model"
+                if [ -n "$streams" ] && [ "$streams" != "$fixed_stream" ]; then
+                    echo "WARN: $model on DES${des} link ${link} PHY${p}: using fixed stream '$fixed_stream'" >&2
+                fi
+                streams=$fixed_stream
+            fi
+            CFG_DES+=("$des")
+            CFG_LINKS+=("$link")
+            CFG_PHYS+=("$p")
+            CFG_STREAMS+=("$streams")
+            CFG_RES+=("$res")
+            CFG_FORMAT+=("$format")
+            CFG_FPS+=("$fps")
+            k=$((${#CFG_LINKS[@]} - 1))
+            for s in $streams; do
+                CFG_STREAM_RES["${k}_${s}"]=${arg_stream_res[$s]:-}
+                CFG_STREAM_FORMAT["${k}_${s}"]=${arg_stream_format[$s]:-}
+                CFG_STREAM_FPS_REQUEST["${k}_${s}"]=${arg_stream_fps[$s]:-${CFG_FPS[$k]}}
+            done
         done
         unset arg_stream_res arg_stream_format arg_stream_fps
     done
-    # Reject duplicate (des,link) entries.
+    # Reject duplicate (des,link,phy) entries.
     declare -A seen=()
     for k in "${!CFG_LINKS[@]}"; do
-        sk="${CFG_DES[$k]}_${CFG_LINKS[$k]}"
-        [ -z "${seen[$sk]:-}" ] || die "DES${CFG_DES[$k]} link ${CFG_LINKS[$k]} specified more than once"
+        sk="${CFG_DES[$k]}_${CFG_LINKS[$k]}_${CFG_PHYS[$k]}"
+        [ -z "${seen[$sk]:-}" ] || die "DES${CFG_DES[$k]} link ${CFG_LINKS[$k]} PHY${CFG_PHYS[$k]} specified more than once"
         seen[$sk]=1
     done
 fi
+
+# Stable PHY order gives both sensors stable source stream assignments.
+mapfile -t CFG_ORDER < <(
+    for k in "${!CFG_LINKS[@]}"; do
+        printf '%s %s %s %s\n' "${CFG_DES[$k]}" "${CFG_LINKS[$k]}" "${CFG_PHYS[$k]}" "$k"
+    done | sort -k1,1n -k2,2n -k3,3n | awk '{print $4}'
+)
 
 # Resolve and validate each selected stream's format, size and FPS. Unsupported
 # FPS requests retain the active FPS when format/size stay unchanged. After an
@@ -1133,12 +1216,14 @@ declare -A CFG_STREAM_PIXFMT=()
 declare -A CFG_STREAM_SIZE=()
 declare -A CFG_STREAM_FPS=()
 declare -A CFG_STREAM_FPS_APPLY=()
-for k in "${!CFG_LINKS[@]}"; do
+for k in "${CFG_ORDER[@]}"; do
     d=${CFG_DES[$k]}
     l=${CFG_LINKS[$k]}
     key="${d}_${l}"
-    model=${CAM_MODEL[$key]}
-    cam=${CAM_BA[$key]}
+    p=${CFG_PHYS[$k]}
+    ckey="${key}_${p}"
+    model=${CAM_MODEL[$ckey]}
+    cam=${CAM_BA[$ckey]}
     for s in ${CFG_STREAMS[$k]}; do
         sid=${STREAM_NODE[$s]}
         requested_fmt=${CFG_STREAM_FORMAT["${k}_${s}"]:-${CFG_FORMAT[$k]}}
@@ -1183,8 +1268,8 @@ done
 # IPU7 CSI2 RX source-pad cap (16 with the D4XX patch, 8 otherwise).
 IPU_CSI2_SRC_PADS=${IPU_CSI2_SRC_PADS:-16}
 
-# Compute csi2_pad per (cfg_index, stream) using the configured capture bank
-# and link rotation. For isx031 this collapses to csi2_pad == link.
+# Compute distinct capture slots while preserving the single-PHY capture
+# banks. Each camera PHY also gets its own serializer output stream.
 declare -A CSI2_PAD=()
 declare -A CSI2_PAD_OWNER=()
 # Compact v4l2 source_stream id assigned to each (cfg_index, stream) at the
@@ -1195,24 +1280,48 @@ declare -A CSI2_PAD_OWNER=()
 # independent of the (larger) csi2_pad values used downstream.
 declare -A DES_STREAM=()
 declare -A DES_STREAM_NEXT=()
-for k in "${!CFG_LINKS[@]}"; do
-    d=${CFG_DES[$k]}
-    l=${CFG_LINKS[$k]}
-    key="${d}_${l}"
+declare -A SER_STREAM=()
+for k in "${CFG_ORDER[@]}"; do
+    d=${CFG_DES[$k]}; l=${CFG_LINKS[$k]}; key="${d}_${l}"
+    (( SER_NPHYS[$key] == 1 )) || continue
     for s in ${CFG_STREAMS[$k]}; do
         pad=$(( STREAM_CAPTURE_BASE[$s] +
             (l + STREAM_LINK_ROTATION[$s]) % CSI2_NODE_BANK_SIZE ))
+        owner="${d}_${pad}"
+        [ -z "${CSI2_PAD_OWNER[$owner]:-}" ] || die "DES${d}: capture node offset ${pad} is selected twice"
+        CSI2_PAD_OWNER[$owner]="link ${l} stream ${s}"
+    done
+done
+for k in "${CFG_ORDER[@]}"; do
+    d=${CFG_DES[$k]}
+    l=${CFG_LINKS[$k]}
+    key="${d}_${l}"
+    p=${CFG_PHYS[$k]}
+    ckey="${key}_${p}"
+    for s in ${CFG_STREAMS[$k]}; do
+        sid=${STREAM_NODE[$s]}
+        ser_sid=$(( sid * SER_NPHYS[$key] + p ))
+        (( ser_sid < 4 )) || die "DES${d} link ${l}: serializer source stream ${ser_sid} exceeds the four-pipe limit"
+        SER_STREAM["${k}_${s}"]=$ser_sid
+        if (( SER_NPHYS[$key] == 1 )); then
+            pad=$(( STREAM_CAPTURE_BASE[$s] +
+                (l + STREAM_LINK_ROTATION[$s]) % CSI2_NODE_BANK_SIZE ))
+        else
+            pad=$((l + p))
+            if [ -n "${CSI2_PAD_OWNER[${d}_${pad}]:-}" ]; then
+                pad=0
+                while [ -n "${CSI2_PAD_OWNER[${d}_${pad}]:-}" ]; do pad=$((pad + 1)); done
+            fi
+        fi
         if (( pad >= IPU_CSI2_SRC_PADS )); then
             die "DES${d} link ${l} stream ${s}: csi2_pad ${pad} exceeds CSI2 src-pad cap "\
             "(${IPU_CSI2_SRC_PADS}); reduce active links/streams or rebuild the kernel with a "\
             "higher *_NR_OF_CSI2_SRC_PADS"
         fi
         pad_key="${d}_${pad}"
-        if [ -n "${CSI2_PAD_OWNER[$pad_key]:-}" ]; then
-            die "DES${d} link ${l} stream ${s}: capture node offset ${pad} conflicts with "\
-            "${CSI2_PAD_OWNER[$pad_key]}"
+        if (( SER_NPHYS[$key] > 1 )); then
+            CSI2_PAD_OWNER[$pad_key]="link ${l} PHY${p} stream ${s}"
         fi
-        CSI2_PAD_OWNER[$pad_key]="link ${l} stream ${s}"
         CSI2_PAD["${k}_${s}"]=$pad
 
         ds=${DES_STREAM_NEXT[$d]:-0}
@@ -1230,11 +1339,13 @@ done
 media-ctl -r 2>/dev/null || true
 
 echo -e "\nConfiguration summary:"
-for k in "${!CFG_LINKS[@]}"; do
+for k in "${CFG_ORDER[@]}"; do
     d=${CFG_DES[$k]}
     l=${CFG_LINKS[$k]}
     key="${d}_${l}"
-    echo -e "  DES${d} LINK${l}\t Sensor model\t ${CAM_MODEL[$key]}"
+    p=${CFG_PHYS[$k]}
+    ckey="${key}_${p}"
+    echo -e "  DES${d} LINK${l} PHY${p}\t Sensor model\t ${CAM_MODEL[$ckey]}"
     for s in ${CFG_STREAMS[$k]}; do
         csi2_pad=${CSI2_PAD["${k}_${s}"]}
         node=$(( CAPTURE_BASE[d] + csi2_pad ))
@@ -1251,74 +1362,62 @@ done
 # routes are (re)programmed, so all -R must precede any -V).
 declare -A DES_ROUTES=()
 declare -A CSI2_ROUTES=()
+declare -A SER_ROUTES=()
 
 # --- pass 1: per-link source-side routes (mux/serializer), and accumulate
 #             per-DES deserializer/CSI2 routes.
-for k in "${!CFG_LINKS[@]}"; do
+for k in "${CFG_ORDER[@]}"; do
     d=${CFG_DES[$k]}
     l=${CFG_LINKS[$k]}
     key="${d}_${l}"
-    model=${CAM_MODEL[$key]}
-    cam=${CAM_BA[$key]}
+    p=${CFG_PHYS[$k]}
+    ckey="${key}_${p}"
+    model=${CAM_MODEL[$ckey]}
+    cam=${CAM_BA[$ckey]}
     ser=${SER_BA[$key]}
     ser_pfx=${SER_PFX[$key]}
     sel_streams=(${CFG_STREAMS[$k]})
     n=${#sel_streams[@]}
 
-    # Stream IDs along the mux->serializer->deserializer chain are fixed
-    # per sensor sub-stream (see STREAM_NODE): depth=0, rgb=1, ir=2, imu=3,
-    # single=0. The d4xx driver in particular asserts that the route's
-    # source_stream on the mux matches the sensor's hard-coded vc_id, so
-    # we must use STREAM_NODE[$s] -- not a sequential 0..n-1 index -- as
-    # the stream identifier everywhere downstream of the sensor.
-
-    case "$model" in
-        d4xx)
-            declare -A is_selected=()
-            for s in "${sel_streams[@]}"; do is_selected[$s]=1; done
-
-            mux_route_parts=()
-            for s in depth rgb ir imu; do
-                sid=${STREAM_NODE[$s]}
-                if [ -n "${is_selected[$s]:-}" ]; then
-                    mux_route_parts+=("${STREAM_MUXPAD[$s]}/0->0/${sid}[1]")
-                else
-                    mux_route_parts+=("${STREAM_MUXPAD[$s]}/0->0/${sid}[0]")
-                fi
-            done
-            mux_routes=$(IFS=,; echo "${mux_route_parts[*]}")
-
-            mc_l "\"DS5 mux ${cam}\":0 -> \"${ser_pfx} ${ser}\":0[1]"
-            mc_R "\"DS5 mux ${cam}\" [${mux_routes}]"
-
-            ser_route_parts=()
-            for s in "${sel_streams[@]}"; do
-                sid=${STREAM_NODE[$s]}
-                ser_route_parts+=("0/${sid}->1/${sid}[1]")
-            done
-            ser_routes=$(IFS=,; echo "${ser_route_parts[*]}")
-            mc_R "\"${ser_pfx} ${ser}\" [${ser_routes}]"
-
-            unset is_selected
-            ;;
-        isx031|ar0234)
-            ser_route_parts=()
-            for s in "${sel_streams[@]}"; do
-                sid=${STREAM_NODE[$s]}
-                ser_route_parts+=("0/${sid}->1/${sid}[1]")
-            done
-            ser_routes=$(IFS=,; echo "${ser_route_parts[*]}")
-            mc_R "\"${ser_pfx} ${ser}\" [${ser_routes}]"
-            ;;
-    esac
+    # Sensor/mux stream IDs stay model-specific. The serializer output
+    # stream is separate so both camera-facing PHYs share one GMSL link.
+    if [ "$model" = d4xx ]; then
+        declare -A is_selected=()
+        for s in "${sel_streams[@]}"; do is_selected[$s]=1; done
+        mux_route_parts=()
+        for s in depth rgb ir imu; do
+            sid=${STREAM_NODE[$s]}
+            enabled=0
+            [ -z "${is_selected[$s]:-}" ] || enabled=1
+            mux_route_parts+=("${STREAM_MUXPAD[$s]}/0->0/${sid}[${enabled}]")
+        done
+        mux_routes=$(IFS=,; echo "${mux_route_parts[*]}")
+        mc_l "\"DS5 mux ${cam}\":0 -> \"${ser_pfx} ${ser}\":${p}[1]" || die "cannot link D4XX mux"
+        mc_R "\"DS5 mux ${cam}\" [${mux_routes}]" || die "cannot route D4XX mux"
+        unset is_selected
+    fi
+    ser_src_pad=${SER_NPHYS[$key]}
+    for s in "${sel_streams[@]}"; do
+        sid=${STREAM_NODE[$s]}
+        ser_sid=${SER_STREAM["${k}_${s}"]}
+        SER_ROUTES[$key]+="${SER_ROUTES[$key]:+,}${p}/${sid}->${ser_src_pad}/${ser_sid}[1]"
+    done
 
     for s in "${sel_streams[@]}"; do
         sid=${STREAM_NODE[$s]}
         csi2_pad=${CSI2_PAD["${k}_${s}"]}
         des_stream=${DES_STREAM["${k}_${s}"]}
-        DES_ROUTES[$d]+="${DES_ROUTES[$d]:+,}${l}/${sid}->${DES_SRC_PAD[$d]}/${des_stream}[1]"
+        ser_sid=${SER_STREAM["${k}_${s}"]}
+        DES_ROUTES[$d]+="${DES_ROUTES[$d]:+,}${l}/${ser_sid}->${DES_SRC_PAD[$d]}/${des_stream}[1]"
         CSI2_ROUTES[$d]+="${CSI2_ROUTES[$d]:+,}0/${des_stream}->$((csi2_pad + 1))/0[1]"
     done
+done
+
+# Apply each serializer's complete route table once. Repeating -R per
+# camera would overwrite the other camera's routes on the shared serializer.
+for key in "${!SER_ROUTES[@]}"; do
+    mc_R "\"${SER_PFX[$key]} ${SER_BA[$key]}\" [${SER_ROUTES[$key]}]" \
+        || die "cannot configure serializer routes"
 done
 
 # Apply per-DES route tables.
@@ -1329,7 +1428,7 @@ for ((d = 0; d < NUM_DES; d++)); do
 done
 
 # CSI2 source pad -> ISYS Capture entity link (must exist before formats flow).
-for k in "${!CFG_LINKS[@]}"; do
+for k in "${CFG_ORDER[@]}"; do
     d=${CFG_DES[$k]}
     for s in ${CFG_STREAMS[$k]}; do
         csi2_pad=${CSI2_PAD["${k}_${s}"]}
@@ -1340,12 +1439,14 @@ done
 
 # --- pass 2: format propagation (all routes are now in place).
 
-for k in "${!CFG_LINKS[@]}"; do
+for k in "${CFG_ORDER[@]}"; do
     d=${CFG_DES[$k]}
     l=${CFG_LINKS[$k]}
     key="${d}_${l}"
-    model=${CAM_MODEL[$key]}
-    cam=${CAM_BA[$key]}
+    p=${CFG_PHYS[$k]}
+    ckey="${key}_${p}"
+    model=${CAM_MODEL[$ckey]}
+    cam=${CAM_BA[$ckey]}
     ser=${SER_BA[$key]}
     ser_pfx=${SER_PFX[$key]}
     sel_streams=(${CFG_STREAMS[$k]})
@@ -1364,6 +1465,18 @@ for k in "${!CFG_LINKS[@]}"; do
             isx031)
                 mc_v "\"isx031 ${cam}\":0/${sid} [fmt:${fmt}/${size} field:none]"
                 ;;
+            vb1940)
+                mc_v "\"vb1940 ${cam}\":0/${sid} [fmt:${fmt}/${size} field:none]"
+                ;;
+            shw5g)
+                mc_v "\"shw5g ${cam}\":0/${sid} [fmt:${fmt}/${size} field:none]"
+                ;;
+            sgyuv)
+                mc_v "\"sgyuv ${cam}\":0/${sid} [fmt:${fmt}/${size} field:none]"
+                ;;
+            ar2020)
+                mc_v "\"ar2020 ${cam}\":0/${sid} [fmt:${fmt}/${size} field:none]"
+                ;;
             ar0234)
                 mc_v "\"ar0234 ${cam}\":0/${sid} [fmt:${fmt}/${size} field:none]"
                 ;;
@@ -1380,9 +1493,11 @@ for k in "${!CFG_LINKS[@]}"; do
                     die "cannot configure FPS on DES${d} link ${l}, stream ${s}"
                 CFG_STREAM_FPS["${k}_${s}"]=$actual_fps
             fi
-        mc_v "\"${ser_pfx} ${ser}\":0/${sid} [fmt:${fmt}/${size} field:none]"
-        mc_v "\"${ser_pfx} ${ser}\":1/${sid} [fmt:${fmt}/${size} field:none]"
-        mc_v "\"${DES_PREFIX_NAME[$d]} ${DES_BA[$d]}\":${l}/${sid} [fmt:${fmt}/${size} field:none]"
+        ser_sid=${SER_STREAM["${k}_${s}"]}
+        ser_src_pad=${SER_NPHYS[$key]}
+        mc_v "\"${ser_pfx} ${ser}\":${p}/${sid} [fmt:${fmt}/${size} field:none]"
+        mc_v "\"${ser_pfx} ${ser}\":${ser_src_pad}/${ser_sid} [fmt:${fmt}/${size} field:none]"
+        mc_v "\"${DES_PREFIX_NAME[$d]} ${DES_BA[$d]}\":${l}/${ser_sid} [fmt:${fmt}/${size} field:none]"
         mc_v "\"${DES_PREFIX_NAME[$d]} ${DES_BA[$d]}\":${DES_SRC_PAD[$d]}/${des_stream} [fmt:${fmt}/${size} field:none]"
         mc_v "\"${IPU_CSI2_ENTITY[$d]}\":0/${des_stream} [fmt:${fmt}/${size} field:none]"
         mc_v "\"${IPU_CSI2_ENTITY[$d]}\":$((csi2_pad + 1))/0 [fmt:${fmt}/${size} field:none]"
@@ -1391,7 +1506,7 @@ done
 
 # ---- v4l2-ctl: capture-node format -----------------------------------------
 
-for k in "${!CFG_LINKS[@]}"; do
+for k in "${CFG_ORDER[@]}"; do
     d=${CFG_DES[$k]}
     for s in ${CFG_STREAMS[$k]}; do
         node=$(( CAPTURE_BASE[d] + CSI2_PAD["${k}_${s}"] ))

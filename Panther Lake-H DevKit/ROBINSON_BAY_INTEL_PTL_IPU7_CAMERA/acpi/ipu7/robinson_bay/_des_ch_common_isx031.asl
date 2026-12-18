@@ -46,7 +46,17 @@ Device (DESCH_CH) // New CHxx Device under parent DESx device for each DES chann
 
     Device (DESCH_SER)      // SERx device under parent DESx.CHxx
     {
+        #define DESCH_SER_X_VC Package () { 1 }
+        #define DESCH_SER_Y_VC Package () { 1 }
+        #define DESCH_SER_Z_VC Package () { 0 }
+        #define DESCH_SER_U_VC Package () { 1 }
+
         #include "_ser_common_max9295.asl"
+
+        #undef DESCH_SER_X_VC
+        #undef DESCH_SER_Y_VC
+        #undef DESCH_SER_Z_VC
+        #undef DESCH_SER_U_VC
 
         Device (DESCH_CAM)  // CAMx device under parent DESx.CHxx.SERx
         {
