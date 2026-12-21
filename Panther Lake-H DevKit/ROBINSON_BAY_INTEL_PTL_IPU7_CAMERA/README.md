@@ -16,7 +16,7 @@
 * SG2-AR0233C-5200-G2A-HXXX
   * support max 8 cameras to bring up at the same time 
 
-* SG2-IMX390-5300-G2A-HXXX
+* SG2-IMX390C-5200-G2A-HXXX
   * support max 8 cameras to bring up at the same time 
 
 * SG5-IMX490C-5300-GMSL2-HXXX
@@ -133,7 +133,7 @@ System I/O --> Digital IO Port Configuration -->
 | SHF3L                       | sg3-isx031  |        MFP7         |
 | M3A                         | sg3-isx031  |        MFP7         |
 | SG2-AR0233C-5200-G2A-HXXX   | sg2-ar0233c |        MFP7         |
-| SG2-IMX390-5300-G2A-HXXX    | sg2-imx390  |        MFP7         |
+| SG2-IMX390C-5200-G2A-HXXX   | sg2-imx390  |        MFP7         |
 | SG5-IMX490C-5300-GMSL2-HXXX | sg5-imx490c |        MFP8         |
 | SG8S-AR0820C-5300-G2A-HXXX  | sg8-ar0820c |        MFP7         |
 | SG8-OX08DC-5300-G2G-HXXX    | sg8-ox08dc  |        MFP7         |
