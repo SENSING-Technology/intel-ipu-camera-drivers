@@ -19,7 +19,7 @@
 * SG2-IMX390C-5200-G2A-HXXX
   * support max 8 cameras to bring up at the same time 
 
-* SG5-IMX490C-5300-GMSL2-HXXX
+* SG5-IMX490C-5200-GMSL2-HXXX
   * support max 6 cameras to bring up at the same time 
 
 * SG8S-AR0820C-5300-G2A-HXXX

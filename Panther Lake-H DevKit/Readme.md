@@ -8,9 +8,9 @@
 
 | Camera Model                | Sensor      | Resolution  | Output | Interface | Linux 6.18.23 |
 | --------------------------- | ----------- | ----------- | ------ | --------- | ------------- |
-| SG3S-ISX031C-GMSL2F-HXXX    | SONY ISX031 | 1920H*1536V | YUV422 | GMSL2-3G  | YES           |
-| SHF3L                       | SONY ISX031 | 1920H*1536V | YUV422 | GMSL2-6G  | YES           |
-| M3A                         | SONY ISX031 | 1920H*1536V | YUV422 | GMSL2-6G  | YES           |
+| SG3S-ISX031C-GMSL2F-HXXX    | ISX031      | 1920H*1536V | YUV422 | GMSL2-3G  | YES           |
+| SHF3L                       | ISX031      | 1920H*1536V | YUV422 | GMSL2-6G  | YES           |
+| M3A                         | ISX031      | 1920H*1536V | YUV422 | GMSL2-6G  | YES           |
 | S56C                        | VB1940      | 2560H*1984V | RAW10  | GMSL2-6G  | YES           |
 | SHW5G                       | VB1940      | 2560H*1984V | RAW10  | GMSL2-6G  | YES           |
 | SG2-AR0233C-5200-G2A-HXXX   | AR0233      | 1920H*1080V | YUV422 | GMSL2-6G  | YES           |
